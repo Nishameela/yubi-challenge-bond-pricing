@@ -1,8 +1,8 @@
 Submission Header: Problem 1 — High-Precision Bond Pricing Engine
 
-Candidate Name: [FILL IN — your full name]
-Institution & Roll Identifier: [FILL IN — college name | roll number]
-GitHub Repository Link: [FILL IN — public repo URL]
+Candidate Name: NISHA MEELA
+Institution & Roll Identifier: Vellore Institute of Technology-AP ; 23BCE8523
+GitHub Repository Link: https://github.com/Nishameela/yubi-challenge-bond-pricing
 Target Commit Hash: [FILL IN — exact commit SHA at or before Sunday 5:00 PM IST]
 
 ## 1. Problem Definition
