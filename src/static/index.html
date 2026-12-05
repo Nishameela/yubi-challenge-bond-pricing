@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bond Pricing Engine</title>
+<style>
+  :root { --fg:#111; --bg:#fafafa; --accent:#1d4ed8; --line:#d8d8d8; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin:0; padding:24px;
+         background:var(--bg); color:var(--fg); }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#555; margin:0 0 20px; font-size:13px; }
+  .grid { display:grid; grid-template-columns: 360px 1fr; gap:24px; align-items:start; }
+  fieldset { border:1px solid var(--line); border-radius:8px; padding:14px; margin:0 0 14px; }
+  legend { font-size:12px; font-weight:600; color:#333; padding:0 6px; }
+  label { display:block; font-size:12px; color:#444; margin:8px 0 2px; }
+  input, select { width:100%; padding:6px 8px; font-size:13px; border:1px solid var(--line);
+                  border-radius:6px; }
+  button { margin-top:14px; width:100%; padding:10px; font-size:14px; font-weight:600;
+           color:#fff; background:var(--accent); border:none; border-radius:8px; cursor:pointer; }
+  button:hover { opacity:.92; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; }
+  .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+  .metric { border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .metric .k { font-size:11px; color:#666; }
+  .metric .v { font-size:16px; font-weight:700; font-variant-numeric: tabular-nums; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); text-align:right; padding:5px 6px; }
+  th:first-child, td:first-child { text-align:left; }
+  svg { width:100%; height:220px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .error { color:#b91c1c; font-size:13px; margin-top:10px; white-space:pre-wrap; }
+  .chart-wrap { margin-top:16px; }
+  .chart-title { font-size:12px; color:#444; margin:14px 0 4px; font-weight:600; }
+</style>
+</head>
+<body>
+<h1>High-Precision Bond Pricing Engine</h1>
+<p class="sub">Yubi Engineering Campus Challenge — Problem 1. Term-sheet in, price / yield / risk / cash-flow table out.</p>
+
+<div class="grid">
+  <form id="form">
+    <fieldset>
+      <legend>Term sheet</legend>
+      <label>Face value</label><input name="face" value="100" />
+      <label>Coupon rate (annual, e.g. 0.05)</label><input name="coupon_rate" value="0.05" />
+      <label>Frequency</label>
+      <select name="frequency">
+        <option value="0">Zero-coupon</option>
+        <option value="1">Annual</option>
+        <option value="2" selected>Semiannual</option>
+        <option value="4">Quarterly</option>
+        <option value="12">Monthly</option>
+      </select>
+      <label>Day-count convention</label>
+      <select name="day_count">
+        <option>30/360 US</option>
+        <option>30E/360</option>
+        <option>ACT/360</option>
+        <option>ACT/365F</option>
+        <option>ACT/ACT ISDA</option>
+      </select>
+      <label>Business-day convention</label>
+      <select name="business_day_convention">
+        <option>Modified Following</option>
+        <option>Following</option>
+        <option>Unadjusted</option>
+      </select>
+      <label>Issue date</label><input type="date" name="issue_date" value="2024-01-15" />
+      <label>Maturity date</label><input type="date" name="maturity_date" value="2029-01-15" />
+      <label>Settlement date</label><input type="date" name="settlement_date" value="2024-01-15" />
+      <label><input type="checkbox" name="eom_rule" checked style="width:auto;display:inline-block;" /> End-of-month rule</label>
+      <label>Redemption %</label><input name="redemption_pct" value="100" />
+    </fieldset>
+    <fieldset>
+      <legend>Price from...</legend>
+      <label>Yield (leave blank to solve from clean price)</label><input name="yield_" value="0.05" />
+      <label>Clean price (used only if yield is blank)</label><input name="clean_price" value="" />
+    </fieldset>
+    <button type="submit">Price bond</button>
+    <div class="error" id="error"></div>
+  </form>
+
+  <div class="panel">
+    <div class="metrics" id="metrics"></div>
+    <div id="table-wrap"></div>
+    <div class="chart-wrap">
+      <div class="chart-title">Price vs. yield (±300bp around the solved yield)</div>
+      <svg id="pyChart" viewBox="0 0 600 220" preserveAspectRatio="none"></svg>
+      <div class="chart-title">Illustrative demand elasticity (logistic model, centered on clean price)</div>
+      <svg id="elChart" viewBox="0 0 600 220" preserveAspectRatio="none"></svg>
+    </div>
+  </div>
+</div>
+
+<script>
+const form = document.getElementById('form');
+const errorBox = document.getElementById('error');
+
+function formToBody() {
+  const fd = new FormData(form);
+  const body = {
+    face: fd.get('face'),
+    coupon_rate: fd.get('coupon_rate'),
+    frequency: parseInt(fd.get('frequency'), 10),
+    issue_date: fd.get('issue_date'),
+    maturity_date: fd.get('maturity_date'),
+    day_count: fd.get('day_count'),
+    business_day_convention: fd.get('business_day_convention'),
+    holidays: [],
+    settlement_date: fd.get('settlement_date'),
+    eom_rule: fd.get('eom_rule') === 'on',
+    redemption_pct: fd.get('redemption_pct'),
+    yield_: fd.get('yield_') ? fd.get('yield_') : null,
+    clean_price: fd.get('clean_price') ? fd.get('clean_price') : null,
+  };
+  return body;
+}
+
+async function priceOnce(body) {
+  const resp = await fetch('/price', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || 'request failed');
+  return data;
+}
+
+function renderMetrics(data) {
+  const fields = [
+    ['Yield', (+data.yield * 100).toFixed(4) + '%'],
+    ['Clean price', (+data.clean_price).toFixed(6)],
+    ['Dirty price', (+data.dirty_price).toFixed(6)],
+    ['Accrued interest', (+data.accrued_interest).toFixed(6)],
+    ['Mod. duration', (+data.modified_duration).toFixed(4)],
+    ['Convexity', (+data.convexity).toFixed(4)],
+    ['DV01', (+data.dv01).toFixed(6)],
+    ['Macaulay duration', (+data.macaulay_duration).toFixed(4)],
+  ];
+  document.getElementById('metrics').innerHTML = fields.map(([k,v]) =>
+    `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
+function renderTable(data) {
+  const rows = data.cashflows.map(p =>
+    `<tr><td>${p.accrual_start}</td><td>${p.accrual_end}</td><td>${p.payment_date}</td>
+     <td>${p.is_stub ? 'yes' : ''}</td><td>${(+p.coupon_amount).toFixed(4)}</td></tr>`).join('');
+  document.getElementById('table-wrap').innerHTML = `
+    <table><thead><tr><th>Accrual start</th><th>Accrual end</th><th>Payment date</th>
+    <th>Stub?</th><th>Cash flow</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function drawLineChart(svgEl, xs, ys, xLabel, yLabel) {
+  const W = 600, H = 220, padL = 55, padB = 26, padT = 10, padR = 10;
+  const xMin = Math.min(...xs), xMax = Math.max(...xs);
+  const yMin = Math.min(...ys), yMax = Math.max(...ys);
+  const sx = x => padL + (x - xMin) / (xMax - xMin || 1) * (W - padL - padR);
+  const sy = y => H - padB - (y - yMin) / (yMax - yMin || 1) * (H - padT - padB);
+  const pts = xs.map((x, i) => `${sx(x)},${sy(ys[i])}`).join(' ');
+  svgEl.innerHTML = `
+    <polyline points="${pts}" fill="none" stroke="#1d4ed8" stroke-width="2" />
+    <line x1="${padL}" y1="${H-padB}" x2="${W-padR}" y2="${H-padB}" stroke="#999" />
+    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H-padB}" stroke="#999" />
+    <text x="${padL}" y="${H-6}" font-size="10" fill="#666">${xMin.toFixed(4)} ${xLabel}</text>
+    <text x="${W-120}" y="${H-6}" font-size="10" fill="#666">${xMax.toFixed(4)}</text>
+    <text x="4" y="${padT+10}" font-size="10" fill="#666">${yLabel}</text>`;
+}
+
+async function renderPriceYieldChart(body, centerYield) {
+  const ys = [];
+  const prices = [];
+  for (let i = -15; i <= 15; i++) {
+    const y = centerYield + i * 0.0002; // +/- 300bp in 20bp steps
+    const d = await priceOnce({...body, yield_: String(y), clean_price: null});
+    ys.push(y); prices.push(+d.clean_price);
+  }
+  drawLineChart(document.getElementById('pyChart'), ys, prices, 'yield', 'clean price');
+}
+
+function renderElasticityChart(centerPrice) {
+  const qMax = 1000, p0 = centerPrice, k = 0.05;
+  const xs = [], qs = [];
+  for (let i = -40; i <= 40; i++) {
+    const p = Math.max(0.01, p0 * (1 + i / 100));
+    xs.push(p);
+    qs.push(qMax / (1 + Math.exp(k * (p - p0))));
+  }
+  drawLineChart(document.getElementById('elChart'), xs, qs, 'price', 'quantity');
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errorBox.textContent = '';
+  try {
+    const body = formToBody();
+    const data = await priceOnce(body);
+    renderMetrics(data);
+    renderTable(data);
+    await renderPriceYieldChart(body, +data.yield);
+    renderElasticityChart(+data.clean_price);
+  } catch (err) {
+    errorBox.textContent = String(err.message || err);
+  }
+});
+
+form.dispatchEvent(new Event('submit'));
+</script>
+</body>
+</html>
