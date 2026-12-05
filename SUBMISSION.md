@@ -3,7 +3,7 @@ Submission Header: Problem 1 — High-Precision Bond Pricing Engine
 Candidate Name: NISHA MEELA
 Institution & Roll Identifier: Vellore Institute of Technology-AP ; 23BCE8523
 GitHub Repository Link: https://github.com/Nishameela/yubi-challenge-bond-pricing
-Target Commit Hash: [FILL IN — exact commit SHA at or before Sunday 5:00 PM IST]
+Target Commit Hash: 41de04a0328cda9c4b8fbdc8cb4cde757417846a
 
 ## 1. Problem Definition
 
